@@ -14,7 +14,7 @@ dag = DAG(
     'weather_data_pipeline',
     default_args=default_args,
     description='Weather Kafka to PostgreSQL with Airflow',
-    schedule_interval='@once',  # You can change to @hourly later
+    schedule_interval='@hourly',  # You can change to @hourly later
     catchup=False,
 )
 
