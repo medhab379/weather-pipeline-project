@@ -1,50 +1,49 @@
+import os
+import sys
 import requests
 import json
-import time
 from kafka import KafkaProducer
 
-# ✅ API and Kafka config
-API_KEY = "fd4d222b2ffb57a9a8ce94b7914fdb3f"
-CITY = "Bangalore"
-KAFKA_TOPIC = "weather-topic"   # match with consumer
-KAFKA_BOOTSTRAP_SERVERS = "localhost:9092"
+API_KEY = os.environ.get("OWM_API_KEY")        # from env, not hardcoded
+CITY = os.environ.get("CITY", "Bangalore")
+KAFKA_TOPIC = "weather-topic"
+KAFKA_BOOTSTRAP_SERVERS = os.environ.get("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
 
-# ✅ Kafka producer setup
-producer = KafkaProducer(
-    bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
-    value_serializer=lambda v: json.dumps(v).encode("utf-8")
-)
-
-# ✅ Function to fetch weather data
 def fetch_weather():
-    url = f"http://api.openweathermap.org/data/2.5/weather?q={CITY}&appid={API_KEY}&units=metric"
-    try:
-        response = requests.get(url)
-        data = response.json()
+    url = (
+        f"http://api.openweathermap.org/data/2.5/weather"
+        f"?q={CITY}&appid={API_KEY}&units=metric"
+    )
+    response = requests.get(url, timeout=10)
+    response.raise_for_status()
+    data = response.json()
 
-        if "weather" not in data or "main" not in data or "wind" not in data:
-            print("❌ API response missing expected keys!")
-            print(data)
-            return None
+    if not all(k in data for k in ("weather", "main", "wind")):
+        raise ValueError(f"Unexpected API response: {data}")
 
-        weather = {
-            "city": data.get("name", CITY),
-            "description": data["weather"][0]["description"],
-            "temperature": data["main"]["temp"],
-            "humidity": data["main"]["humidity"],
-            "wind_speed": data["wind"]["speed"]
-        }
-        return weather
-    except Exception as e:
-        print("❌ Error fetching weather:", e)
-        return None
+    return {
+        "city": data.get("name", CITY),
+        "description": data["weather"][0]["description"],
+        "temperature": data["main"]["temp"],
+        "humidity": data["main"]["humidity"],
+        "wind_speed": data["wind"]["speed"]
+    }
 
-# ✅ Main loop to send data every 10 seconds
-while True:
+def main():
+    producer = KafkaProducer(
+        bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
+        value_serializer=lambda v: json.dumps(v).encode("utf-8"),
+        acks='all',                 # wait for broker ack — durability
+        retries=3
+    )
     weather_data = fetch_weather()
-    if weather_data:
-        producer.send(KAFKA_TOPIC, weather_data)
-        print(f"📤 Sent: {weather_data}")
-    else:
-        print("⚠️ Skipped due to API issue.")
-    time.sleep(10)
+    future = producer.send(KAFKA_TOPIC, weather_data)
+    future.get(timeout=10)          # block until confirmed delivered
+    producer.flush()
+    producer.close()
+    print(f"✅ Sent: {weather_data}")
+
+if __name__ == "__main__":
+    # --once flag so Airflow gets a clean exit; remove for local continuous mode
+    if "--once" in sys.argv or True:
+        main()
