@@ -1,12 +1,17 @@
+import os
 from sqlalchemy import create_engine
 
-def get_engine():
-    # Replace values with your actual DB details if different
-    user = "postgres"
-    password = "system"
-    host = "localhost"
-    port = "5432"
-    database = "postgres"
+_engine = None   # module-level singleton
 
-    db_url = f"postgresql://{user}:{password}@{host}:{port}/{database}"
-    return create_engine(db_url)
+def get_engine():
+    global _engine
+    if _engine is None:
+        url = (
+            f"postgresql://{os.environ.get('DB_USER','postgres')}"
+            f":{os.environ.get('DB_PASSWORD','system')}"
+            f"@{os.environ.get('DB_HOST','localhost')}"
+            f":{os.environ.get('DB_PORT','5432')}"
+            f"/{os.environ.get('DB_NAME','postgres')}"
+        )
+        _engine = create_engine(url, pool_pre_ping=True)   # pool_pre_ping handles stale connections
+    return _engine
